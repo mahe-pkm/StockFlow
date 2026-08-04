@@ -74,19 +74,30 @@ Before deployment:
 
 `.github/workflows/deploy-hostinger.yml` validates and deploys the application after every push to `main`. Pull-request and feature-branch commits do not deploy production. A manual run is also available through **Actions → Validate and deploy to Hostinger → Run workflow**.
 
-The deployment uses `rsync` over SSH and requires a Hostinger plan with SSH access enabled. Shared and Cloud hosting normally use port `65002`; confirm the exact command in **hPanel → Advanced → SSH Access**.
+The deployment uses a signed HTTPS request to `deploy/deploy.php`; SSH is not required. The receiver downloads the exact commit ZIP from GitHub, validates and stages it, backs up the current `public_html` outside the web root, deploys only public application files, and restores the backup if deployment fails.
 
 Create a GitHub environment named `production`, then add these environment secrets:
 
 | Secret | Value |
 | --- | --- |
-| `HOSTINGER_SSH_HOST` | Hostname or IP shown in Hostinger SSH Access |
-| `HOSTINGER_SSH_PORT` | SSH port, commonly `65002` for shared/cloud hosting |
-| `HOSTINGER_SSH_USER` | Hostinger SSH username |
-| `HOSTINGER_SSH_PRIVATE_KEY` | Private key dedicated to GitHub deployment |
-| `HOSTINGER_KNOWN_HOSTS` | Trusted `known_hosts` line for the Hostinger SSH endpoint |
-| `HOSTINGER_DEPLOY_PATH` | Absolute site path ending in `/public_html` |
+| `HOSTINGER_DEPLOY_URL` | HTTPS URL such as `https://example.com/deploy/deploy.php` |
+| `HOSTINGER_DEPLOY_SECRET` | The same random secret used in the private Hostinger deployment configuration |
 
-The workflow verifies that the destination exists and is writable before uploading. It intentionally does not use `rsync --delete`, so unrelated server files and the private database configuration cannot be deleted by a repository commit. Development files, GitHub configuration, documentation, and credential templates are excluded from `public_html`.
+### One-time Hostinger bootstrap
+
+1. Generate a secret containing at least 32 random characters. On Hostinger PHP CLI, this command produces a suitable value:
+
+   ```bash
+   php -r "echo bin2hex(random_bytes(32)), PHP_EOL;"
+   ```
+
+2. Copy `config/deploy.example.php` to `stockflow-deploy/config.php` beside `public_html`. Set its secret, repository, exact `public_html` path, and storage path.
+3. Upload `deploy/deploy.php` once to `public_html/deploy/deploy.php` using Hostinger File Manager.
+4. Put the endpoint URL and the same secret into the GitHub `production` environment secrets listed above.
+5. Run the workflow manually once. Future pushes to `main` deploy automatically.
+
+The endpoint accepts only signed POST requests for `mahe-pkm/StockFlow` and `refs/heads/main`. Signatures expire after five minutes and workflow delivery IDs cannot be replayed. GET requests return 404. ZIP paths and sizes are checked before extraction, and concurrent deployments are prevented with a server-side lock.
+
+Backups, deployment state, temporary ZIP files, and the deployment secret remain in `stockflow-deploy` outside `public_html`. By default the five most recent backups are retained. GitHub configuration, documentation, local configuration templates, and private files are excluded from each release.
 
 The live private configuration remains at `stockflow-private/database.php`, beside `public_html`. The deployment workflow never uploads or modifies it.
