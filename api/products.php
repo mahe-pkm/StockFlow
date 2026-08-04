@@ -31,7 +31,13 @@ FROM variations v
 INNER JOIN products p ON p.id = v.product_id
 WHERE COALESCE(NULLIF(TRIM(v.sub_sku), ''), NULLIF(TRIM(p.sku), '')) IS NOT NULL
   AND v.deleted_at IS NULL
-ORDER BY product_code
+ORDER BY
+    product_code,
+    COALESCE(p.is_inactive, 0) ASC,
+    COALESCE(p.not_for_selling, 0) ASC,
+    COALESCE(p.updated_at, p.created_at) DESC,
+    p.id DESC,
+    v.id DESC
 SQL;
     } else {
         $table = quoted_identifier((string) $schema['table']);
@@ -60,6 +66,7 @@ SQL;
 
     $products = [];
     $seenCodes = [];
+    $duplicateCodeCount = 0;
     while ($row = $statement->fetch()) {
         $code = trim((string) ($row['product_code'] ?? ''));
         $name = trim((string) ($row['product_name'] ?? ''));
@@ -69,7 +76,8 @@ SQL;
             continue;
         }
         if (isset($seenCodes[$code])) {
-            throw new RuntimeException(sprintf('Duplicate product code "%s" in branch "%s".', $code, $branch));
+            $duplicateCodeCount++;
+            continue;
         }
         if (!is_numeric($rawPrice)) {
             throw new RuntimeException(sprintf('Non-numeric price for product "%s" in branch "%s".', $code, $branch));
@@ -88,11 +96,20 @@ SQL;
         ];
     }
 
+    if ($duplicateCodeCount > 0) {
+        error_log(sprintf(
+            '[StockFlow] Branch "%s" skipped %d duplicate product-code row(s).',
+            $branch,
+            $duplicateCodeCount
+        ));
+    }
+
     send_json([
         'success' => true,
         'branch' => $branch,
         'branchLabel' => STOCKFLOW_BRANCHES[$branch],
         'productCount' => count($products),
+        'duplicateCodeCount' => $duplicateCodeCount,
         'updatedAt' => gmdate(DATE_ATOM),
         'products' => $products,
     ]);
