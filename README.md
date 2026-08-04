@@ -69,3 +69,24 @@ Before deployment:
 3. Verify that each database user can only `SELECT` the required product columns.
 4. Protect the application with the organization's normal authentication or hosting access control if product data is not public.
 5. Test every branch, product-code format, offline fallback, branch switch, reset, and Excel export.
+
+## Automatic Hostinger deployment
+
+`.github/workflows/deploy-hostinger.yml` validates and deploys the application after every push to `main`. Pull-request and feature-branch commits do not deploy production. A manual run is also available through **Actions → Validate and deploy to Hostinger → Run workflow**.
+
+The deployment uses `rsync` over SSH and requires a Hostinger plan with SSH access enabled. Shared and Cloud hosting normally use port `65002`; confirm the exact command in **hPanel → Advanced → SSH Access**.
+
+Create a GitHub environment named `production`, then add these environment secrets:
+
+| Secret | Value |
+| --- | --- |
+| `HOSTINGER_SSH_HOST` | Hostname or IP shown in Hostinger SSH Access |
+| `HOSTINGER_SSH_PORT` | SSH port, commonly `65002` for shared/cloud hosting |
+| `HOSTINGER_SSH_USER` | Hostinger SSH username |
+| `HOSTINGER_SSH_PRIVATE_KEY` | Private key dedicated to GitHub deployment |
+| `HOSTINGER_KNOWN_HOSTS` | Trusted `known_hosts` line for the Hostinger SSH endpoint |
+| `HOSTINGER_DEPLOY_PATH` | Absolute site path ending in `/public_html` |
+
+The workflow verifies that the destination exists and is writable before uploading. It intentionally does not use `rsync --delete`, so unrelated server files and the private database configuration cannot be deleted by a repository commit. Development files, GitHub configuration, documentation, and credential templates are excluded from `public_html`.
+
+The live private configuration remains at `stockflow-private/database.php`, beside `public_html`. The deployment workflow never uploads or modifies it.
