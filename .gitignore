@@ -6,6 +6,7 @@ db-config.php
 db_config.php
 config/database.php
 config/db.php
+config/deploy.php
 private/
 stockflow-private/
 

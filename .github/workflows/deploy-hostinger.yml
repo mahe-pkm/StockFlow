@@ -33,11 +33,12 @@ jobs:
       - name: Validate PHP
         run: |
           php --version
-          find api config -type f -name '*.php' -print0 | xargs -0 -n1 php -l
+          find api config deploy -type f -name '*.php' -print0 | xargs -0 -n1 php -l
 
       - name: Ensure private files are absent
         run: |
           test ! -e config/database.php
+          test ! -e config/deploy.php
           test ! -e stockflow-private/database.php
           if grep -R --line-number --exclude='*.min.js' --exclude-dir='.git' --exclude-dir='.github' 'u783707786_' .; then
             echo 'A database identifier was found in the repository.' >&2
@@ -51,82 +52,49 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     env:
-      HOSTINGER_SSH_HOST: ${{ secrets.HOSTINGER_SSH_HOST }}
-      HOSTINGER_SSH_PORT: ${{ secrets.HOSTINGER_SSH_PORT }}
-      HOSTINGER_SSH_USER: ${{ secrets.HOSTINGER_SSH_USER }}
-      HOSTINGER_SSH_PRIVATE_KEY: ${{ secrets.HOSTINGER_SSH_PRIVATE_KEY }}
-      HOSTINGER_KNOWN_HOSTS: ${{ secrets.HOSTINGER_KNOWN_HOSTS }}
-      HOSTINGER_DEPLOY_PATH: ${{ secrets.HOSTINGER_DEPLOY_PATH }}
+      HOSTINGER_DEPLOY_URL: ${{ secrets.HOSTINGER_DEPLOY_URL }}
+      HOSTINGER_DEPLOY_SECRET: ${{ secrets.HOSTINGER_DEPLOY_SECRET }}
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v6
-
-      - name: Verify deployment settings
+      - name: Verify deployment secrets
         shell: bash
         run: |
           set -euo pipefail
-          required=(
-            HOSTINGER_SSH_HOST
-            HOSTINGER_SSH_PORT
-            HOSTINGER_SSH_USER
-            HOSTINGER_SSH_PRIVATE_KEY
-            HOSTINGER_KNOWN_HOSTS
-            HOSTINGER_DEPLOY_PATH
-          )
-          for name in "${required[@]}"; do
-            if [[ -z "${!name:-}" ]]; then
-              echo "Required GitHub secret is missing: ${name}" >&2
-              exit 1
-            fi
-          done
-          if [[ ! "${HOSTINGER_DEPLOY_PATH}" =~ ^/[A-Za-z0-9._/-]+/public_html/?$ ]]; then
-            echo 'HOSTINGER_DEPLOY_PATH must be a safe absolute path ending with /public_html.' >&2
+          if [[ ! "$HOSTINGER_DEPLOY_URL" =~ ^https:// ]]; then
+            echo 'HOSTINGER_DEPLOY_URL must be an HTTPS URL.' >&2
+            exit 1
+          fi
+          if [[ ${#HOSTINGER_DEPLOY_SECRET} -lt 32 ]]; then
+            echo 'HOSTINGER_DEPLOY_SECRET must contain at least 32 characters.' >&2
             exit 1
           fi
 
-      - name: Configure SSH
+      - name: Request signed PHP deployment
         shell: bash
         run: |
           set -euo pipefail
-          install -d -m 700 "$HOME/.ssh"
-          printf '%s\n' "$HOSTINGER_SSH_PRIVATE_KEY" > "$HOME/.ssh/hostinger_deploy_key"
-          printf '%s\n' "$HOSTINGER_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
-          chmod 600 "$HOME/.ssh/hostinger_deploy_key" "$HOME/.ssh/known_hosts"
+          timestamp="$(date +%s)"
+          delivery="${GITHUB_RUN_ID}:${GITHUB_RUN_ATTEMPT}"
+          payload="$(printf '{\"repository\":\"%s\",\"sha\":\"%s\",\"ref\":\"%s\",\"delivery\":\"%s\"}' \
+            "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_REF" "$delivery")"
+          signature="$(DEPLOY_TIMESTAMP="$timestamp" DEPLOY_PAYLOAD="$payload" php -r \
+            'echo hash_hmac("sha256", getenv("DEPLOY_TIMESTAMP") . "." . getenv("DEPLOY_PAYLOAD"), getenv("HOSTINGER_DEPLOY_SECRET"));')"
 
-      - name: Verify remote deployment directory
-        shell: bash
-        run: |
-          set -euo pipefail
-          ssh \
-            -i "$HOME/.ssh/hostinger_deploy_key" \
-            -p "$HOSTINGER_SSH_PORT" \
-            -o BatchMode=yes \
-            -o StrictHostKeyChecking=yes \
-            "$HOSTINGER_SSH_USER@$HOSTINGER_SSH_HOST" \
-            "test -d '$HOSTINGER_DEPLOY_PATH' && test -w '$HOSTINGER_DEPLOY_PATH'"
+          response_file="$(mktemp)"
+          http_status="$(curl \
+            --silent \
+            --show-error \
+            --output "$response_file" \
+            --write-out '%{http_code}' \
+            --request POST \
+            --header 'Content-Type: application/json' \
+            --header "X-StockFlow-Timestamp: $timestamp" \
+            --header "X-StockFlow-Signature: sha256=$signature" \
+            --data "$payload" \
+            "$HOSTINGER_DEPLOY_URL")"
 
-      - name: Deploy public files
-        shell: bash
-        run: |
-          set -euo pipefail
-          remote_path="${HOSTINGER_DEPLOY_PATH%/}/"
-          rsync \
-            --recursive \
-            --links \
-            --perms \
-            --times \
-            --compress \
-            --checksum \
-            --itemize-changes \
-            --exclude='.git/' \
-            --exclude='.github/' \
-            --exclude='.gitignore' \
-            --exclude='.env' \
-            --exclude='.env.*' \
-            --exclude='README.md' \
-            --exclude='config/' \
-            --exclude='private/' \
-            --exclude='stockflow-private/' \
-            -e "ssh -i $HOME/.ssh/hostinger_deploy_key -p $HOSTINGER_SSH_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes" \
-            ./ \
-            "$HOSTINGER_SSH_USER@$HOSTINGER_SSH_HOST:$remote_path"
+          cat "$response_file"
+          echo
+          if [[ ! "$http_status" =~ ^2 ]]; then
+            echo "Hostinger deployment returned HTTP $http_status." >&2
+            exit 1
+          fi
