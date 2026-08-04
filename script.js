@@ -1,5 +1,23 @@
 document.addEventListener('DOMContentLoaded', () => {
-    // --- UI References ---
+    'use strict';
+
+    const APP_VERSION = '2.0.0';
+    const KNOWN_BRANCHES = [
+        { id: 'coimbatore', label: 'Coimbatore' },
+        { id: 'tiruppur', label: 'Tiruppur' },
+        { id: 'coimbatore_mens', label: 'Coimbatore Mens' },
+        { id: 'chennai', label: 'Chennai' },
+        { id: 'erode', label: 'Erode' },
+        { id: 'pollachi', label: 'Pollachi' },
+        { id: 'palakkad', label: 'Palakkad' }
+    ];
+    const STORAGE = {
+        selectedBranch: 'stockflow:selectedBranch',
+        stockPrefix: 'stockflow:stock:',
+        productsPrefix: 'stockflow:products:',
+        legacyHandled: 'stockflow:legacyHandled'
+    };
+
     const scanInput = document.getElementById('scanInput');
     const addBtn = document.getElementById('addBtn');
     const exportBtn = document.getElementById('exportBtn');
@@ -9,6 +27,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const uniqueCodesSpan = document.getElementById('uniqueCodes');
     const lastScannedCodeSpan = document.getElementById('lastScannedCode');
     const lastScannedNameP = document.getElementById('lastScannedName');
+    const branchSelect = document.getElementById('branchSelect');
+    const refreshProductsBtn = document.getElementById('refreshProductsBtn');
+    const productStatus = document.getElementById('productStatus');
 
     const startCameraBtn = document.getElementById('startCameraBtn');
     const stopCameraBtn = document.getElementById('stopCameraBtn');
@@ -16,572 +37,752 @@ document.addEventListener('DOMContentLoaded', () => {
     const cameraControls = document.getElementById('cameraControls');
     const readerDiv = document.getElementById('reader');
 
-    // Toggles
     const vibrationToggleBtn = document.getElementById('vibrationToggleBtn');
     const toggleDebugBtn = document.getElementById('toggleDebugBtn');
     const soundToggleBtn = document.getElementById('soundToggleBtn');
+    const themeBtn = document.getElementById('themeToggleBtn');
+    const resetAppBtn = document.getElementById('resetAppBtn');
+    const closeDebugBtn = document.getElementById('closeDebugBtn');
 
-    // --- State ---
-    let scannedData = {};
+    let selectedBranch = '';
+    let scannedData = Object.create(null);
+    let productMasterList = Object.create(null);
+    let productsReady = false;
+    let productRequestSequence = 0;
+
     let html5QrCode = null;
     let isScanning = false;
+    let cameraStarting = false;
+    let cameraOperationSequence = 0;
     let vibrationEnabled = true;
+    let soundEnabled = true;
 
-    // --- Audio Assets ---
     const beepAudio = new Audio('beep.wav');
     const errorAudio = new Audio('error.wav');
     let audioUnlocked = false;
-    let soundEnabled = true;
 
-    // --- Initialization ---
+    function hasOwn(object, key) {
+        return Object.prototype.hasOwnProperty.call(object, key);
+    }
 
-    // Load data from LocalStorage
-    if (localStorage.getItem('stockData')) {
+    function branchIsKnown(branch) {
+        return KNOWN_BRANCHES.some(item => item.id === branch);
+    }
+
+    function branchLabel(branch = selectedBranch) {
+        const option = Array.from(branchSelect.options).find(item => item.value === branch);
+        if (option) return option.textContent;
+        const known = KNOWN_BRANCHES.find(item => item.id === branch);
+        return known ? known.label : branch;
+    }
+
+    function stockStorageKey(branch) {
+        return `${STORAGE.stockPrefix}${branch}`;
+    }
+
+    function productStorageKey(branch) {
+        return `${STORAGE.productsPrefix}${branch}`;
+    }
+
+    function setProductStatus(message, type = 'info') {
+        productStatus.textContent = message;
+        productStatus.className = `product-status status-${type}`;
+    }
+
+    function setProductsReady(ready) {
+        productsReady = ready;
+        scanInput.disabled = !ready;
+        addBtn.disabled = !ready;
+        startCameraBtn.disabled = !ready || typeof Html5Qrcode === 'undefined';
+        refreshProductsBtn.disabled = !selectedBranch;
+
+        if (ready && !/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
+            scanInput.focus();
+        }
+    }
+
+    function populateBranches(branches) {
+        const current = branchSelect.value || selectedBranch;
+        branchSelect.replaceChildren();
+
+        const placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = 'Choose a branch...';
+        branchSelect.appendChild(placeholder);
+
+        branches.forEach(branch => {
+            if (!branch || !branchIsKnown(String(branch.id))) return;
+            const option = document.createElement('option');
+            option.value = String(branch.id);
+            option.textContent = String(branch.label || branch.id);
+            branchSelect.appendChild(option);
+        });
+
+        if (current && branchIsKnown(current)) branchSelect.value = current;
+    }
+
+    async function refreshBranchOptions() {
         try {
-            const rawData = JSON.parse(localStorage.getItem('stockData'));
-            scannedData = {};
-            // Migration check: ensure structure is { count, price }
-            Object.keys(rawData).forEach(code => {
-                const value = rawData[code];
-                if (typeof value === 'number') {
-                    scannedData[code] = { count: value, price: 0 };
-                } else {
-                    scannedData[code] = value;
-                }
+            const response = await fetch('api/branches.php', {
+                headers: { Accept: 'application/json' },
+                cache: 'no-store'
             });
-            updateUI();
-        } catch (e) {
-            console.error("Error loading data", e);
-            scannedData = {};
+            const payload = await response.json();
+            if (!response.ok || !payload.success || !Array.isArray(payload.branches)) return;
+            populateBranches(payload.branches);
+        } catch (error) {
+            debugLog(`Branch API unavailable: ${error.message}`);
         }
     }
 
-    // Check master list
-    if (typeof productMasterList === 'undefined') {
-        console.warn("Product Master List not loaded!");
-        lastScannedNameP.textContent = "Warning: Product Database Missing";
-        lastScannedNameP.style.color = "red";
-    }
+    function normalizeCatalog(products) {
+        const catalog = Object.create(null);
+        if (!Array.isArray(products)) throw new Error('The product response is invalid.');
 
-    // --- Audio Functions ---
-
-    // Call this on a direct user interaction to unlock AudioContext if needed (browser policy)
-    function initAudio() {
-        if (!audioUnlocked) {
-            debugLog("Attempting audio unlock...");
-
-            // Try to play and immediately pause both to unlock
-            const unlockPromise = Promise.all([
-                beepAudio.play().then(() => {
-                    beepAudio.pause();
-                    beepAudio.currentTime = 0;
-                }).catch(e => { /* Ignore auto-play errors during unlock */ }),
-                errorAudio.play().then(() => {
-                    errorAudio.pause();
-                    errorAudio.currentTime = 0;
-                }).catch(e => { /* Ignore auto-play errors during unlock */ })
-            ]);
-
-            unlockPromise.then(() => {
-                audioUnlocked = true;
-                debugLog("Audio Unlocked!");
-            }).catch(e => {
-                debugLog("Unlock failed (will retry): " + e.message);
-                // Don't set true here, let it retry next click
-            });
-        }
-    }
-
-    function playBeep() {
-        if (!soundEnabled) {
-            debugLog("Sound disabled by user");
-            return;
-        }
-        if (!audioUnlocked) initAudio();
-
-        beepAudio.currentTime = 0;
-        beepAudio.play()
-            .then(() => debugLog("Beep played"))
-            .catch(e => debugLog("Beep error: " + e.message));
-    }
-
-    function playErrorSound() {
-        if (!soundEnabled) return;
-        if (!audioUnlocked) initAudio();
-
-        errorAudio.currentTime = 0;
-        errorAudio.play()
-            .then(() => debugLog("Error sound played"))
-            .catch(e => debugLog("Error sound error: " + e.message));
-    }
-
-    function triggerVibration(pattern) {
-        if (vibrationEnabled && navigator.vibrate) {
-            try { navigator.vibrate(pattern); } catch (e) { }
-        }
-    }
-
-    // --- Toggle Logic ---
-
-    // Vibration
-    if (vibrationToggleBtn) {
-        vibrationToggleBtn.addEventListener('click', () => {
-            vibrationEnabled = !vibrationEnabled;
-            updateVibrationButton();
+        products.forEach(product => {
+            const code = String(product.code ?? '').trim();
+            const name = String(product.name ?? '').trim();
+            const price = Number(product.price);
+            if (!code || !name || !Number.isFinite(price) || price < 0) return;
+            if (hasOwn(catalog, code)) throw new Error(`Duplicate product code: ${code}`);
+            catalog[code] = { name, price };
         });
+
+        return catalog;
     }
 
-    function updateVibrationButton() {
-        if (!vibrationToggleBtn) return;
-        if (vibrationEnabled) {
-            vibrationToggleBtn.textContent = "📳 Vibrate: ON";
-            vibrationToggleBtn.classList.remove('danger-btn');
-            vibrationToggleBtn.classList.add('secondary-btn');
-        } else {
-            vibrationToggleBtn.textContent = "📴 Vibrate: OFF";
-            vibrationToggleBtn.classList.remove('secondary-btn');
-            vibrationToggleBtn.classList.add('danger-btn');
+    function loadCachedProducts(branch) {
+        try {
+            const raw = localStorage.getItem(productStorageKey(branch));
+            if (!raw) return null;
+            const cached = JSON.parse(raw);
+            const catalog = normalizeCatalog(cached.products);
+            if (Object.keys(catalog).length === 0) return null;
+            return {
+                catalog,
+                savedAt: cached.savedAt || null
+            };
+        } catch (error) {
+            debugLog(`Cached product data is invalid: ${error.message}`);
+            localStorage.removeItem(productStorageKey(branch));
+            return null;
         }
     }
-    updateVibrationButton();
 
-    // Sound
-    if (soundToggleBtn) {
-        soundToggleBtn.addEventListener('click', () => {
-            debugLog("Sound Toggle Clicked");
-            initAudio(); // Try to unlock on toggle
-            soundEnabled = !soundEnabled;
-            updateSoundButton();
-        });
-    }
-
-    function updateSoundButton() {
-        if (!soundToggleBtn) return;
-        if (soundEnabled) {
-            soundToggleBtn.textContent = "🔊 Sound: ON";
-            soundToggleBtn.classList.remove('danger-btn');
-            soundToggleBtn.classList.add('secondary-btn');
-        } else {
-            soundToggleBtn.textContent = "🔕 Sound: OFF";
-            soundToggleBtn.classList.remove('secondary-btn');
-            soundToggleBtn.classList.add('danger-btn');
+    function saveCachedProducts(branch, products) {
+        try {
+            localStorage.setItem(productStorageKey(branch), JSON.stringify({
+                savedAt: new Date().toISOString(),
+                products
+            }));
+        } catch (error) {
+            debugLog(`Unable to cache products: ${error.message}`);
         }
     }
-    updateSoundButton();
 
-    // Debug
-    if (toggleDebugBtn) {
-        toggleDebugBtn.addEventListener('click', () => {
-            const container = document.getElementById('debugContainer');
-            if (container) {
-                if (container.style.display === 'none' || !container.style.display) {
-                    container.style.display = 'block';
-                } else {
-                    container.style.display = 'none';
-                }
+    function reconcileScannedPrices() {
+        let changed = false;
+        Object.keys(scannedData).forEach(code => {
+            if (!hasOwn(productMasterList, code)) return;
+            const currentPrice = Number(productMasterList[code].price) || 0;
+            if (scannedData[code].price !== currentPrice) {
+                scannedData[code].price = currentPrice;
+                changed = true;
             }
         });
+        if (changed) saveData();
     }
 
-    // --- Dark Mode ---
-    const themeBtn = document.getElementById('themeToggleBtn');
-    if (themeBtn) {
-        // Load Preference
-        if (localStorage.getItem('darkMode') === 'true') {
-            document.body.classList.add('dark-mode');
-            themeBtn.textContent = '☀️';
+    async function fetchProducts(branch, requestSequence) {
+        const controller = new AbortController();
+        const timeout = window.setTimeout(() => controller.abort(), 15000);
+        try {
+            const response = await fetch(`api/products.php?branch=${encodeURIComponent(branch)}`, {
+                headers: { Accept: 'application/json' },
+                cache: 'no-store',
+                signal: controller.signal
+            });
+            const payload = await response.json().catch(() => ({}));
+            if (!response.ok || !payload.success || !Array.isArray(payload.products)) {
+                throw new Error(payload.error || `Product API returned HTTP ${response.status}.`);
+            }
+            if (requestSequence !== productRequestSequence || branch !== selectedBranch) return;
+
+            const catalog = normalizeCatalog(payload.products);
+            if (Object.keys(catalog).length === 0) {
+                throw new Error('No valid products were returned for this branch.');
+            }
+
+            productMasterList = catalog;
+            saveCachedProducts(branch, payload.products);
+            reconcileScannedPrices();
+            updateUI();
+            setProductsReady(true);
+            const productCount = Object.keys(catalog).length;
+            setProductStatus(
+                `${productCount} ${productCount === 1 ? 'product' : 'products'} loaded from ${branchLabel(branch)}.`,
+                'success'
+            );
+        } finally {
+            window.clearTimeout(timeout);
+        }
+    }
+
+    async function loadProductsForBranch(branch) {
+        const requestSequence = ++productRequestSequence;
+        const cached = loadCachedProducts(branch);
+        productMasterList = cached ? cached.catalog : Object.create(null);
+
+        if (cached) {
+            setProductsReady(true);
+            const cachedDate = cached.savedAt ? new Date(cached.savedAt).toLocaleString() : 'an earlier session';
+            setProductStatus(
+                `${Object.keys(cached.catalog).length} cached products available; checking SQL for updates (saved ${cachedDate}).`,
+                'warning'
+            );
+            reconcileScannedPrices();
+            updateUI();
+        } else {
+            setProductsReady(false);
+            setProductStatus(`Loading products for ${branchLabel(branch)}...`, 'loading');
         }
 
-        themeBtn.addEventListener('click', () => {
-            document.body.classList.toggle('dark-mode');
-            const isDark = document.body.classList.contains('dark-mode');
-            themeBtn.textContent = isDark ? '☀️' : '🌙';
-            localStorage.setItem('darkMode', isDark);
-        });
+        try {
+            await fetchProducts(branch, requestSequence);
+        } catch (error) {
+            if (requestSequence !== productRequestSequence || branch !== selectedBranch) return;
+            if (cached) {
+                setProductsReady(true);
+                setProductStatus(
+                    `SQL is unavailable. Using ${Object.keys(cached.catalog).length} cached products.`,
+                    'warning'
+                );
+            } else {
+                productMasterList = Object.create(null);
+                setProductsReady(false);
+                const message = error.name === 'AbortError'
+                    ? 'Product loading timed out. Try again.'
+                    : error.message;
+                setProductStatus(message, 'error');
+            }
+            debugLog(`Product load failed: ${error.message}`);
+        }
     }
 
-    // Backup Unlock & Mobile Auto-Unlock
-    // Try to unlock audio on ANY first interaction
-    const unlockEvents = ['click', 'touchstart', 'keydown', 'mousedown'];
-    const unlockHandler = () => {
-        initAudio();
-        // Remove listeners after first attempt to avoid overhead
-        unlockEvents.forEach(e => document.body.removeEventListener(e, unlockHandler));
-    };
-    unlockEvents.forEach(e => document.body.addEventListener(e, unlockHandler));
+    function readScannedData(branch) {
+        const normalized = Object.create(null);
+        try {
+            const raw = localStorage.getItem(stockStorageKey(branch));
+            if (!raw) return normalized;
+            const stored = JSON.parse(raw);
+            Object.keys(stored).forEach(code => {
+                const value = stored[code];
+                const count = typeof value === 'number' ? value : Number(value?.count);
+                const price = typeof value === 'number' ? 0 : Number(value?.price);
+                if (!Number.isFinite(count) || count <= 0) return;
+                normalized[code] = {
+                    count: Math.floor(count),
+                    price: Number.isFinite(price) && price >= 0 ? price : 0
+                };
+            });
+        } catch (error) {
+            debugLog(`Unable to load saved counts: ${error.message}`);
+        }
+        return normalized;
+    }
 
-    debugLog("App Initialized v1.0.17-dev");
+    function migrateLegacyData(branch) {
+        if (localStorage.getItem(STORAGE.legacyHandled) || localStorage.getItem(stockStorageKey(branch))) return;
+        const legacy = localStorage.getItem('stockData');
+        if (!legacy) return;
 
-    // --- Core Logic ---
+        const shouldImport = confirm(
+            `StockFlow found scan data from the old version. Import it into ${branchLabel(branch)}?`
+        );
+        localStorage.setItem(STORAGE.legacyHandled, 'true');
+        if (!shouldImport) return;
 
-    function handleScan(code) {
-        code = code.trim();
-        if (!code) return;
+        localStorage.setItem(stockStorageKey(branch), legacy);
+        localStorage.removeItem('stockData');
+    }
 
-        // --- VALIDATION CHECK ---
-        const productEntry = typeof productMasterList !== 'undefined' ? productMasterList[code] : undefined;
+    async function selectBranch(branch, userInitiated = true) {
+        if (!branchIsKnown(branch)) {
+            selectedBranch = '';
+            scannedData = Object.create(null);
+            productMasterList = Object.create(null);
+            localStorage.removeItem(STORAGE.selectedBranch);
+            setProductsReady(false);
+            refreshProductsBtn.disabled = true;
+            setProductStatus('Select a branch to load products.', 'info');
+            updateUI();
+            return;
+        }
+
+        if (userInitiated && selectedBranch && selectedBranch !== branch && Object.keys(scannedData).length > 0) {
+            const confirmed = confirm(
+                `Switch to ${branchLabel(branch)}? Counts for ${branchLabel(selectedBranch)} are saved separately.`
+            );
+            if (!confirmed) {
+                branchSelect.value = selectedBranch;
+                return;
+            }
+        }
+
+        productRequestSequence++;
+        await stopCamera();
+        selectedBranch = branch;
+        branchSelect.value = branch;
+        localStorage.setItem(STORAGE.selectedBranch, branch);
+        refreshProductsBtn.disabled = false;
+        migrateLegacyData(branch);
+        scannedData = readScannedData(branch);
+        lastScannedCodeSpan.textContent = '-';
+        lastScannedNameP.textContent = `Ready for ${branchLabel(branch)}`;
+        lastScannedNameP.style.color = '';
+        updateUI();
+        await loadProductsForBranch(branch);
+    }
+
+    function saveData() {
+        if (!selectedBranch) return;
+        try {
+            localStorage.setItem(stockStorageKey(selectedBranch), JSON.stringify(scannedData));
+        } catch (error) {
+            setProductStatus('Counts could not be saved in this browser.', 'error');
+            debugLog(`Unable to save counts: ${error.message}`);
+        }
+    }
+
+    function getProductName(code) {
+        return hasOwn(productMasterList, code) ? productMasterList[code].name : 'Unknown Product';
+    }
+
+    function appendCell(row, value) {
+        const cell = document.createElement('td');
+        cell.textContent = String(value);
+        row.appendChild(cell);
+        return cell;
+    }
+
+    function updateUI() {
+        scanList.replaceChildren();
+        let totalCount = 0;
+        const codes = Object.keys(scannedData).sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
+
+        codes.forEach(code => {
+            const item = scannedData[code];
+            if (!item || typeof item !== 'object') return;
+            const count = Number(item.count) || 0;
+            const price = Number(item.price) || 0;
+            totalCount += count;
+
+            const row = document.createElement('tr');
+            appendCell(row, code);
+            appendCell(row, getProductName(code));
+
+            const priceCell = document.createElement('td');
+            const priceInput = document.createElement('input');
+            priceInput.type = 'number';
+            priceInput.className = 'price-input';
+            priceInput.value = String(price);
+            priceInput.readOnly = true;
+            priceInput.inputMode = 'decimal';
+            priceInput.setAttribute('aria-label', `Unit price for ${code}`);
+            priceCell.appendChild(priceInput);
+            row.appendChild(priceCell);
+
+            const countCell = appendCell(row, count);
+            const strong = document.createElement('strong');
+            strong.textContent = countCell.textContent;
+            countCell.replaceChildren(strong);
+
+            const actionCell = document.createElement('td');
+            const deleteButton = document.createElement('button');
+            deleteButton.type = 'button';
+            deleteButton.className = 'delete-btn';
+            deleteButton.textContent = '❌';
+            deleteButton.setAttribute('aria-label', `Remove ${code}`);
+            deleteButton.addEventListener('click', () => removeItem(code));
+            actionCell.appendChild(deleteButton);
+            row.appendChild(actionCell);
+
+            scanList.appendChild(row);
+        });
+
+        totalItemsSpan.textContent = String(totalCount);
+        uniqueCodesSpan.textContent = String(codes.length);
+        exportBtn.disabled = codes.length === 0;
+        clearBtn.disabled = codes.length === 0;
+    }
+
+    function removeItem(code) {
+        if (!confirm(`Remove ${code} from ${branchLabel()}?`)) return;
+        delete scannedData[code];
+        saveData();
+        updateUI();
+    }
+
+    function handleScan(rawCode) {
+        const code = String(rawCode ?? '').trim();
+        if (!code || !productsReady || !selectedBranch) return;
+
+        const productEntry = hasOwn(productMasterList, code) ? productMasterList[code] : null;
+        const container = document.querySelector('.container');
+        container.classList.remove('flash-success', 'flash-error');
+        void container.offsetWidth;
 
         if (!productEntry) {
-            // Visual Error (Red Flash)
-            const container = document.querySelector('.container');
-            container.classList.remove('flash-success');
-            container.classList.remove('flash-error');
-            void container.offsetWidth; // Trigger reflow
             container.classList.add('flash-error');
-
-            // Audio & Haptic Error
             playErrorSound();
-            triggerVibration(500); // Long vibration
-
-            // Update Text to Show Error
+            triggerVibration(500);
             lastScannedCodeSpan.textContent = code;
-            lastScannedNameP.textContent = "❌ PRODUCT NOT FOUND";
-            lastScannedNameP.style.color = "red";
-
-            return; // STOP execution
+            lastScannedNameP.textContent = '❌ PRODUCT NOT FOUND IN SELECTED BRANCH';
+            lastScannedNameP.style.color = 'red';
+            return;
         }
 
-        const productName = productEntry.name;
-        const masterPrice = Number(productEntry.price) || 0;
-
-        // --- SUCCESS LOGIC ---
         playBeep();
-        triggerVibration(200); // Short vibration
-
-        // Logic
-        if (scannedData[code]) {
+        triggerVibration(200);
+        if (hasOwn(scannedData, code)) {
             scannedData[code].count++;
+            scannedData[code].price = productEntry.price;
         } else {
-            // Initialize with Master Price
-            scannedData[code] = { count: 1, price: masterPrice };
+            scannedData[code] = { count: 1, price: productEntry.price };
         }
 
         saveData();
         updateUI();
-
-        // Visuals
         lastScannedCodeSpan.textContent = code;
-        lastScannedNameP.textContent = productName;
-        lastScannedNameP.style.color = "";
-
-        const container = document.querySelector('.container');
-        container.classList.remove('flash-error');
-        container.classList.remove('flash-success');
-        void container.offsetWidth;
+        lastScannedNameP.textContent = productEntry.name;
+        lastScannedNameP.style.color = '';
         container.classList.add('flash-success');
     }
 
-    function saveData() {
-        localStorage.setItem('stockData', JSON.stringify(scannedData));
-    }
-
-    function updateUI() {
-        scanList.innerHTML = '';
-        let totalCount = 0;
-        let uniqueCount = 0;
-        const codes = Object.keys(scannedData).sort();
-
-        codes.forEach(code => {
-            const item = scannedData[code];
-            // Safety Check
-            if (typeof item !== 'object' || item === null) return;
-
-            const count = Number(item.count) || 0;
-            const price = Number(item.price) || 0;
-            const name = getProductName(code);
-
-            totalCount += count;
-            uniqueCount++;
-
-            const tr = document.createElement('tr');
-            tr.innerHTML = `
-                <td>${code}</td>
-                <td>${name}</td>
-                <td>
-                    <input type="number" class="price-input" 
-                           value="${price}" 
-                           readonly
-                           style="background:#f0f0f0; border:none; color:#555;"
-                           data-code="${code}"
-                           inputmode="numeric">
-                </td>
-                <td><strong>${count}</strong></td>
-                <td><button class="delete-btn" data-code="${code}">❌</button></td>
-            `;
-            scanList.appendChild(tr);
-        });
-
-        totalItemsSpan.textContent = totalCount;
-        uniqueCodesSpan.textContent = uniqueCount;
-
-        // Listeners for dynamic elements
-        document.querySelectorAll('.delete-btn').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                const code = e.target.getAttribute('data-code');
-                removeItem(code);
-            });
-        });
-
-        // Read-only inputs don't need change listeners, but keeping for future reference if needed
-    }
-
-    window.removeItem = function (code) {
-        if (confirm(`Remove ${code}?`)) {
-            delete scannedData[code];
-            saveData();
-            updateUI();
-        }
-    };
-
-    function getProductName(code) {
-        if (typeof productMasterList !== 'undefined' && productMasterList[code]) {
-            return productMasterList[code].name;
-        }
-        return "Unknown Product";
-    }
-
-    // --- Camera Logic ---
-    const formats = [
-        Html5QrcodeSupportedFormats.QR_CODE,
-        Html5QrcodeSupportedFormats.DATA_MATRIX,
-        Html5QrcodeSupportedFormats.PDF_417,
-        Html5QrcodeSupportedFormats.AZTEC,
-        Html5QrcodeSupportedFormats.CODE_128,
-        Html5QrcodeSupportedFormats.CODE_39,
-        Html5QrcodeSupportedFormats.EAN_13,
-        Html5QrcodeSupportedFormats.EAN_8,
-        Html5QrcodeSupportedFormats.UPC_A,
-        Html5QrcodeSupportedFormats.UPC_E,
-        Html5QrcodeSupportedFormats.ITF
-    ];
-
-    startCameraBtn.addEventListener('click', () => {
-        initAudio(); // Ensure audio is ready
-        startCamera();
-    });
-
-    stopCameraBtn.addEventListener('click', stopCamera);
-
-    cameraSelect.addEventListener('change', () => {
-        if (isScanning) {
-            stopCamera().then(() => {
-                startCamera(cameraSelect.value);
-            });
-        }
-    });
-
-    function startCamera(cameraId = null) {
-        if (isScanning) return;
-
-        if (!html5QrCode) {
-            html5QrCode = new Html5Qrcode("reader");
-        }
-
-        Html5Qrcode.getCameras().then(devices => {
-            if (devices && devices.length) {
-                // Populate select if empty
-                if (cameraSelect.options.length === 0) {
-                    devices.forEach(device => {
-                        const option = document.createElement("option");
-                        option.value = device.id;
-                        option.text = device.label || `Camera ${cameraSelect.options.length + 1}`;
-                        cameraSelect.appendChild(option);
-                    });
-                }
-
-                // Default to back camera if not specified
-                let targetId = cameraId;
-                if (!targetId) {
-                    const backCam = devices.find(d =>
-                        d.label.toLowerCase().includes('back') ||
-                        d.label.toLowerCase().includes('rear') ||
-                        d.label.toLowerCase().includes('environment')
-                    );
-                    targetId = backCam ? backCam.id : devices[0].id;
-                    cameraSelect.value = targetId;
-                }
-
-                readerDiv.style.display = 'block';
-                cameraControls.style.display = 'flex';
-                startCameraBtn.style.display = 'none';
-
-                html5QrCode.start(
-                    targetId,
-                    {
-                        fps: 10,
-                        qrbox: { width: 250, height: 250 },
-                        formatsToSupport: formats,
-                        aspectRatio: 1.0
-                    },
-                    (decodedText, decodedResult) => {
-                        onScanSuccess(decodedText, decodedResult);
-                    },
-                    (errorMessage) => {
-                        // ignore failures
-                    }
-                ).then(() => {
-                    isScanning = true;
-                }).catch(err => {
-                    console.error("Camera start error", err);
-                    alert("Could not start camera: " + err);
-                    stopCamera();
-                });
-
-            } else {
-                alert("No cameras found on this device.");
-            }
-        }).catch(err => {
-            console.error("Camera permission error", err);
-            alert("Error accessing camera. Ensure you are on HTTPS or Localhost.");
+    function initAudio() {
+        if (audioUnlocked) return;
+        Promise.all([
+            beepAudio.play().then(() => {
+                beepAudio.pause();
+                beepAudio.currentTime = 0;
+            }).catch(() => undefined),
+            errorAudio.play().then(() => {
+                errorAudio.pause();
+                errorAudio.currentTime = 0;
+            }).catch(() => undefined)
+        ]).then(() => {
+            audioUnlocked = true;
+            debugLog('Audio unlocked.');
         });
     }
 
-    function stopCamera() {
-        if (html5QrCode && isScanning) {
-            return html5QrCode.stop().then(() => {
-                readerDiv.style.display = 'none';
-                cameraControls.style.display = 'none';
-                startCameraBtn.style.display = 'flex';
-                isScanning = false;
-            }).catch(err => {
-                console.error("Stop failed", err);
-            });
-        }
-        return Promise.resolve();
+    function playAudio(audio, label) {
+        if (!soundEnabled) return;
+        if (!audioUnlocked) initAudio();
+        audio.currentTime = 0;
+        audio.play().catch(error => debugLog(`${label} audio error: ${error.message}`));
     }
 
-    function onScanSuccess(decodedText, decodedResult) {
-        handleScan(decodedText);
-        // Pause briefly to avoid duplicate scans
-        if (html5QrCode) {
-            html5QrCode.pause(true);
-            setTimeout(() => {
-                if (isScanning) html5QrCode.resume();
-            }, 1000); // 1s pause
+    function playBeep() {
+        playAudio(beepAudio, 'Success');
+    }
+
+    function playErrorSound() {
+        playAudio(errorAudio, 'Error');
+    }
+
+    function triggerVibration(pattern) {
+        if (!vibrationEnabled || !navigator.vibrate) return;
+        try {
+            navigator.vibrate(pattern);
+        } catch (error) {
+            debugLog(`Vibration error: ${error.message}`);
         }
     }
 
-    // --- Inputs & Exports ---
-    // --- Inputs & Exports ---
-    // --- Inputs & Exports ---
-    // Strict Mode: Only scan on Enter or Add Button
-    // Removed 'input' event listener to prevent partial scans causing 'random' product adds.
+    function restoreCameraUI() {
+        readerDiv.style.display = 'none';
+        cameraControls.style.display = 'none';
+        startCameraBtn.style.display = 'flex';
+        startCameraBtn.disabled = !productsReady || typeof Html5Qrcode === 'undefined';
+        isScanning = false;
+        cameraStarting = false;
+    }
 
-    scanInput.addEventListener('keypress', (e) => {
-        if (e.key === 'Enter') {
-            handleScan(scanInput.value);
-            scanInput.value = '';
-        }
-    });
+    function supportedBarcodeFormats() {
+        if (typeof Html5QrcodeSupportedFormats === 'undefined') return [];
+        return [
+            Html5QrcodeSupportedFormats.QR_CODE,
+            Html5QrcodeSupportedFormats.DATA_MATRIX,
+            Html5QrcodeSupportedFormats.PDF_417,
+            Html5QrcodeSupportedFormats.AZTEC,
+            Html5QrcodeSupportedFormats.CODE_128,
+            Html5QrcodeSupportedFormats.CODE_39,
+            Html5QrcodeSupportedFormats.EAN_13,
+            Html5QrcodeSupportedFormats.EAN_8,
+            Html5QrcodeSupportedFormats.UPC_A,
+            Html5QrcodeSupportedFormats.UPC_E,
+            Html5QrcodeSupportedFormats.ITF
+        ];
+    }
 
-    addBtn.addEventListener('click', () => {
-        handleScan(scanInput.value);
-        scanInput.value = '';
-        scanInput.focus();
-    });
-
-    clearBtn.addEventListener('click', () => {
-        if (confirm("Clear ALL data?")) {
-            scannedData = {};
-            saveData();
-            updateUI();
-        }
-    });
-
-    exportBtn.addEventListener('click', exportData);
-
-    function exportData() {
-        if (Object.keys(scannedData).length === 0) {
-            alert("No data to export!");
+    async function startCamera(cameraId = null) {
+        if (!productsReady || isScanning || cameraStarting) return;
+        if (typeof Html5Qrcode === 'undefined') {
+            alert('The camera scanner library is unavailable.');
             return;
         }
 
-        const dataRows = [];
-        Object.keys(scannedData).forEach(code => {
-            const item = scannedData[code];
-            dataRows.push({
-                "Code": code,
-                "Product Name": getProductName(code),
-                "Count": item.count,
-                "Unit Price": item.price,
-                "Total Value": item.count * item.price
+        const operationSequence = ++cameraOperationSequence;
+        const branchAtStart = selectedBranch;
+        cameraStarting = true;
+        startCameraBtn.disabled = true;
+        readerDiv.style.display = 'block';
+        cameraControls.style.display = 'flex';
+        startCameraBtn.style.display = 'none';
+
+        try {
+            if (!html5QrCode) {
+                const formats = supportedBarcodeFormats();
+                html5QrCode = formats.length > 0
+                    ? new Html5Qrcode('reader', { formatsToSupport: formats })
+                    : new Html5Qrcode('reader');
+            }
+
+            const devices = await Html5Qrcode.getCameras();
+            if (operationSequence !== cameraOperationSequence || branchAtStart !== selectedBranch) return;
+            if (!devices || devices.length === 0) throw new Error('No cameras found on this device.');
+
+            cameraSelect.replaceChildren();
+            devices.forEach((device, index) => {
+                const option = document.createElement('option');
+                option.value = device.id;
+                option.textContent = device.label || `Camera ${index + 1}`;
+                cameraSelect.appendChild(option);
             });
+
+            let targetId = cameraId;
+            if (!targetId || !devices.some(device => device.id === targetId)) {
+                const backCamera = devices.find(device => /back|rear|environment/i.test(device.label));
+                targetId = backCamera ? backCamera.id : devices[0].id;
+            }
+            cameraSelect.value = targetId;
+
+            await html5QrCode.start(
+                targetId,
+                { fps: 10, qrbox: { width: 250, height: 250 }, aspectRatio: 1 },
+                onScanSuccess,
+                () => undefined
+            );
+            isScanning = true;
+            cameraStarting = false;
+            if (operationSequence !== cameraOperationSequence || branchAtStart !== selectedBranch) {
+                await stopCamera();
+            }
+        } catch (error) {
+            if (operationSequence !== cameraOperationSequence) return;
+            restoreCameraUI();
+            debugLog(`Camera start error: ${error.message || error}`);
+            alert(`Could not start camera. ${error.message || error}`);
+        }
+    }
+
+    async function stopCamera() {
+        cameraOperationSequence++;
+        try {
+            if (html5QrCode && isScanning) await html5QrCode.stop();
+        } catch (error) {
+            debugLog(`Camera stop error: ${error.message || error}`);
+        } finally {
+            restoreCameraUI();
+        }
+    }
+
+    function onScanSuccess(decodedText) {
+        handleScan(decodedText);
+        if (!html5QrCode || !isScanning) return;
+        try {
+            html5QrCode.pause(true);
+            window.setTimeout(() => {
+                if (isScanning) {
+                    try {
+                        html5QrCode.resume();
+                    } catch (error) {
+                        debugLog(`Camera resume error: ${error.message || error}`);
+                    }
+                }
+            }, 1000);
+        } catch (error) {
+            debugLog(`Camera pause error: ${error.message || error}`);
+        }
+    }
+
+    function exportData() {
+        const codes = Object.keys(scannedData);
+        if (codes.length === 0 || !selectedBranch) {
+            alert('No data to export.');
+            return;
+        }
+
+        const dataRows = codes.map(code => {
+            const item = scannedData[code];
+            return {
+                Branch: branchLabel(),
+                Code: code,
+                'Product Name': getProductName(code),
+                Count: item.count,
+                'Unit Price': item.price,
+                'Total Value': item.count * item.price
+            };
         });
 
-        const date = new Date();
-        const timestamp = date.toISOString().replace(/[:.]/g, '-').slice(0, 19);
-        const filename = `Stock_Scan_Report_${timestamp}`;
-
+        const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const filename = `Stock_Scan_${selectedBranch}_${timestamp}`;
         if (typeof XLSX !== 'undefined') {
-            const ws = XLSX.utils.json_to_sheet(dataRows);
-            const wb = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(wb, ws, "Stock Scan");
-            XLSX.writeFile(wb, `${filename}.xlsx`);
+            const worksheet = XLSX.utils.json_to_sheet(dataRows);
+            const workbook = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(workbook, worksheet, 'Stock Scan');
+            XLSX.writeFile(workbook, `${filename}.xlsx`);
         } else {
             exportToCSV(dataRows, `${filename}.csv`);
         }
     }
 
+    function csvCell(value) {
+        let text = String(value ?? '');
+        if (/^[=+\-@]/.test(text)) text = `'${text}`;
+        return `"${text.replace(/"/g, '""')}"`;
+    }
+
     function exportToCSV(data, filename) {
-        const headers = ["Code", "Product Name", "Count", "Unit Price", "Total Value"];
-        let csvContent = "data:text/csv;charset=utf-8," + headers.join(",") + "\n";
-        data.forEach(row => {
-            const name = `"${row["Product Name"].replace(/"/g, '""')}"`;
-            csvContent += `${row["Code"]},${name},${row["Count"]},${row["Unit Price"]},${row["Total Value"]}\n`;
-        });
-        const encodedUri = encodeURI(csvContent);
-        const link = document.createElement("a");
-        link.setAttribute("href", encodedUri);
-        link.setAttribute("download", filename);
+        const headers = ['Branch', 'Code', 'Product Name', 'Count', 'Unit Price', 'Total Value'];
+        const lines = [headers.map(csvCell).join(',')];
+        data.forEach(row => lines.push(headers.map(header => csvCell(row[header])).join(',')));
+        const blob = new Blob([`\uFEFF${lines.join('\n')}`], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
         document.body.appendChild(link);
         link.click();
-        document.body.removeChild(link);
+        link.remove();
+        URL.revokeObjectURL(url);
     }
 
-    // --- System / Helper ---
-
-    const resetAppBtn = document.getElementById('resetAppBtn');
-    if (resetAppBtn) {
-        resetAppBtn.addEventListener('click', () => {
-            if (!confirm("Reset App? This will clear all data and update the version.")) return;
-
-            // Clear Data
-            localStorage.removeItem('stockData');
-
-            // Clear Service Workers
-            if ('serviceWorker' in navigator) {
-                navigator.serviceWorker.getRegistrations().then(function (registrations) {
-                    for (let registration of registrations) {
-                        registration.unregister();
-                        debugLog("SW Unregistered");
-                    }
-                });
-            }
-
-            // Reload with cache busting
-            window.location.reload(true);
-        });
-    }
-
-    function debugLog(msg) {
+    function debugLog(message) {
         const container = document.getElementById('debugContainer');
         const content = document.getElementById('debugLog');
-        if (container && content && (container.style.display === 'block')) {
-            const time = new Date().toLocaleTimeString();
-            content.innerHTML = `[${time}] ${msg}<br>` + content.innerHTML;
+        if (container && content && container.style.display === 'block') {
+            const line = document.createElement('div');
+            line.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
+            content.prepend(line);
         }
-        console.log(msg);
+        console.log(message);
     }
 
-    const closeDebugBtn = document.getElementById('closeDebugBtn');
-    if (closeDebugBtn) {
-        closeDebugBtn.addEventListener('click', () => {
-            document.getElementById('debugContainer').style.display = 'none';
+    branchSelect.addEventListener('change', () => selectBranch(branchSelect.value));
+    refreshProductsBtn.addEventListener('click', () => {
+        if (selectedBranch) loadProductsForBranch(selectedBranch);
+    });
+    scanInput.addEventListener('keydown', event => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        handleScan(scanInput.value);
+        scanInput.value = '';
+    });
+    addBtn.addEventListener('click', () => {
+        handleScan(scanInput.value);
+        scanInput.value = '';
+        scanInput.focus();
+    });
+    clearBtn.addEventListener('click', () => {
+        if (!selectedBranch || !confirm(`Clear ALL counts for ${branchLabel()}?`)) return;
+        scannedData = Object.create(null);
+        saveData();
+        updateUI();
+    });
+    exportBtn.addEventListener('click', exportData);
+
+    startCameraBtn.addEventListener('click', () => {
+        initAudio();
+        startCamera();
+    });
+    stopCameraBtn.addEventListener('click', stopCamera);
+    cameraSelect.addEventListener('change', async () => {
+        if (!isScanning) return;
+        const cameraId = cameraSelect.value;
+        await stopCamera();
+        await startCamera(cameraId);
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden && isScanning) stopCamera();
+    });
+
+    vibrationToggleBtn.addEventListener('click', () => {
+        vibrationEnabled = !vibrationEnabled;
+        vibrationToggleBtn.textContent = vibrationEnabled ? '📳 Vibrate: ON' : '📴 Vibrate: OFF';
+        vibrationToggleBtn.className = vibrationEnabled ? 'secondary-btn' : 'danger-btn';
+    });
+    soundToggleBtn.addEventListener('click', () => {
+        initAudio();
+        soundEnabled = !soundEnabled;
+        soundToggleBtn.textContent = soundEnabled ? '🔊 Sound: ON' : '🔕 Sound: OFF';
+        soundToggleBtn.className = soundEnabled ? 'secondary-btn' : 'danger-btn';
+    });
+
+    if (localStorage.getItem('darkMode') === 'true') {
+        document.body.classList.add('dark-mode');
+        themeBtn.textContent = '☀️';
+    }
+    themeBtn.addEventListener('click', () => {
+        document.body.classList.toggle('dark-mode');
+        const darkMode = document.body.classList.contains('dark-mode');
+        themeBtn.textContent = darkMode ? '☀️' : '🌙';
+        localStorage.setItem('darkMode', String(darkMode));
+    });
+
+    const unlockEvents = ['click', 'touchstart', 'keydown', 'mousedown'];
+    const unlockHandler = () => {
+        initAudio();
+        unlockEvents.forEach(eventName => document.body.removeEventListener(eventName, unlockHandler));
+    };
+    unlockEvents.forEach(eventName => document.body.addEventListener(eventName, unlockHandler));
+
+    toggleDebugBtn.addEventListener('click', () => {
+        const container = document.getElementById('debugContainer');
+        container.style.display = container.style.display === 'block' ? 'none' : 'block';
+    });
+    closeDebugBtn.addEventListener('click', () => {
+        document.getElementById('debugContainer').style.display = 'none';
+    });
+
+    resetAppBtn.addEventListener('click', async () => {
+        if (!confirm('Reset StockFlow? This clears all branch counts and cached products on this device.')) return;
+
+        Object.keys(localStorage).forEach(key => {
+            if (key === 'stockData' || key === 'darkMode' || key.startsWith('stockflow:')) {
+                localStorage.removeItem(key);
+            }
         });
-    }
+        if ('serviceWorker' in navigator) {
+            const registrations = await navigator.serviceWorker.getRegistrations();
+            await Promise.all(registrations.map(registration => registration.unregister()));
+        }
+        if ('caches' in window) {
+            const cacheNames = await caches.keys();
+            await Promise.all(cacheNames.map(cacheName => caches.delete(cacheName)));
+        }
+        window.location.reload();
+    });
 
-    // Initial focus check (Desktop)
-    if (!/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
-        if (scanInput) scanInput.focus();
+    populateBranches(KNOWN_BRANCHES);
+    setProductsReady(false);
+    updateUI();
+    refreshBranchOptions();
+
+    const savedBranch = localStorage.getItem(STORAGE.selectedBranch);
+    if (savedBranch && branchIsKnown(savedBranch)) {
+        selectBranch(savedBranch, false);
     }
+    debugLog(`StockFlow initialized v${APP_VERSION}.`);
 });
