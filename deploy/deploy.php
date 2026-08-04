@@ -391,6 +391,7 @@ try {
 
     $backupFile = $backupDirectory . DIRECTORY_SEPARATOR . 'public-html-' . $deploymentId . '.zip';
     $manifestFile = $storageDirectory . DIRECTORY_SEPARATOR . 'manifest.json';
+    $oldManifestExists = is_file($manifestFile);
     $oldManifest = read_json_file($manifestFile, ['files' => []]);
     $oldFiles = array_values(array_filter(
         is_array($oldManifest['files'] ?? null) ? $oldManifest['files'] : [],
@@ -398,6 +399,7 @@ try {
     ));
     $newFiles = [];
     $backupCreated = false;
+    $manifestUpdated = false;
 
     try {
         download_archive($repository, $sha, $archiveFile);
@@ -437,6 +439,7 @@ try {
             'deployedAt' => gmdate(DATE_ATOM),
             'files' => $newFiles,
         ]);
+        $manifestUpdated = true;
         $deliveries[] = $delivery;
         write_json_file($stateFile, [
             'deliveries' => array_slice(array_values(array_unique($deliveries)), -25),
@@ -451,6 +454,13 @@ try {
                 $backupFile,
                 array_values(array_unique(array_merge($oldFiles, $newFiles)))
             );
+        }
+        if ($manifestUpdated) {
+            if ($oldManifestExists) {
+                write_json_file($manifestFile, $oldManifest);
+            } else {
+                @unlink($manifestFile);
+            }
         }
         throw $deploymentError;
     } finally {
