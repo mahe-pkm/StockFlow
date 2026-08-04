@@ -108,6 +108,14 @@ function product_schema(array $config, array $branchConfig): array
     $overrides = is_array($branchConfig['schema'] ?? null) ? $branchConfig['schema'] : [];
     $schema = array_merge($defaults, $overrides);
 
+    $driver = strtolower(trim((string) ($schema['driver'] ?? 'ultimatepos')));
+    if ($driver === 'ultimatepos') {
+        return ['driver' => 'ultimatepos'];
+    }
+    if ($driver !== 'custom') {
+        throw new RuntimeException('Product schema contains an unsupported driver.');
+    }
+
     foreach (['table', 'code_column', 'name_column', 'price_column'] as $requiredKey) {
         if (!is_string($schema[$requiredKey] ?? null) || trim($schema[$requiredKey]) === '') {
             throw new RuntimeException(sprintf('Product schema is missing "%s".', $requiredKey));
@@ -123,6 +131,7 @@ function product_schema(array $config, array $branchConfig): array
         }
     }
 
+    $schema['driver'] = 'custom';
     return $schema;
 }
 

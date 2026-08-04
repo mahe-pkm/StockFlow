@@ -22,12 +22,15 @@ Database credentials must not be placed inside this repository or `public_html`.
        └── database.php          # Credentials; never commit
    ```
 
-2. Add the real table and column names to `_schema`.
+2. Keep `_schema.driver` set to `ultimatepos` for the supplied branch databases.
+   The API reads barcodes/SKUs and tax-inclusive selling prices from `variations`
+   joined to `products`. For a different schema, use the documented `custom`
+   mapping in `config/database.example.php`.
 3. Add the newly rotated, preferably read-only credentials for all branches.
 
 If the private file must live elsewhere, set `STOCKFLOW_DB_CONFIG` to its absolute path in the PHP environment.
 
-All branch databases can share `_schema`. If one branch differs, add a `schema` array inside that branch; its values override `_schema`:
+All branch databases can share `_schema`. If one branch uses a custom schema, add a `schema` array inside that branch; its values override `_schema`:
 
 ```php
 'erode' => [
@@ -36,6 +39,7 @@ All branch databases can share `_schema`. If one branch differs, add a `schema` 
     'user' => 'REPLACE_READ_ONLY_USER',
     'pass' => 'REPLACE_PASSWORD',
     'schema' => [
+        'driver' => 'custom',
         'table' => 'different_product_table',
         'code_column' => 'item_code',
         'name_column' => 'item_name',

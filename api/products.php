@@ -16,26 +16,44 @@ try {
     $schema = product_schema($config, $branchConfig);
     $pdo = database_connection($branchConfig);
 
-    $table = quoted_identifier((string) $schema['table']);
-    $codeColumn = quoted_identifier((string) $schema['code_column']);
-    $nameColumn = quoted_identifier((string) $schema['name_column']);
-    $priceColumn = quoted_identifier((string) $schema['price_column']);
-
-    $sql = sprintf(
-        'SELECT %s AS product_code, %s AS product_name, %s AS product_price FROM %s WHERE %s IS NOT NULL',
-        $codeColumn,
-        $nameColumn,
-        $priceColumn,
-        $table,
-        $codeColumn
-    );
-
     $parameters = [];
-    if (is_string($schema['active_column'] ?? null) && $schema['active_column'] !== '') {
-        $sql .= ' AND ' . quoted_identifier($schema['active_column']) . ' = :active_value';
-        $parameters['active_value'] = $schema['active_value'] ?? 1;
+    if (($schema['driver'] ?? '') === 'ultimatepos') {
+        $sql = <<<'SQL'
+SELECT
+    COALESCE(NULLIF(TRIM(v.sub_sku), ''), NULLIF(TRIM(p.sku), '')) AS product_code,
+    TRIM(CONCAT(
+        p.name,
+        IF(COALESCE(p.is_inactive, 0) = 1, ' Inactive', ''),
+        IF(COALESCE(p.not_for_selling, 0) = 1, ' Not for selling', '')
+    )) AS product_name,
+    COALESCE(v.sell_price_inc_tax, v.default_sell_price, 0) AS product_price
+FROM variations v
+INNER JOIN products p ON p.id = v.product_id
+WHERE COALESCE(NULLIF(TRIM(v.sub_sku), ''), NULLIF(TRIM(p.sku), '')) IS NOT NULL
+  AND v.deleted_at IS NULL
+ORDER BY product_code
+SQL;
+    } else {
+        $table = quoted_identifier((string) $schema['table']);
+        $codeColumn = quoted_identifier((string) $schema['code_column']);
+        $nameColumn = quoted_identifier((string) $schema['name_column']);
+        $priceColumn = quoted_identifier((string) $schema['price_column']);
+
+        $sql = sprintf(
+            'SELECT %s AS product_code, %s AS product_name, %s AS product_price FROM %s WHERE %s IS NOT NULL',
+            $codeColumn,
+            $nameColumn,
+            $priceColumn,
+            $table,
+            $codeColumn
+        );
+
+        if (is_string($schema['active_column'] ?? null) && $schema['active_column'] !== '') {
+            $sql .= ' AND ' . quoted_identifier($schema['active_column']) . ' = :active_value';
+            $parameters['active_value'] = $schema['active_value'] ?? 1;
+        }
+        $sql .= ' ORDER BY ' . $codeColumn;
     }
-    $sql .= ' ORDER BY ' . $codeColumn;
 
     $statement = $pdo->prepare($sql);
     $statement->execute($parameters);
