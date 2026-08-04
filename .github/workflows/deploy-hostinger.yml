@@ -39,7 +39,7 @@ jobs:
         run: |
           test ! -e config/database.php
           test ! -e stockflow-private/database.php
-          if grep -R --line-number --exclude='*.min.js' 'u783707786_' .; then
+          if grep -R --line-number --exclude='*.min.js' --exclude-dir='.git' --exclude-dir='.github' 'u783707786_' .; then
             echo 'A database identifier was found in the repository.' >&2
             exit 1
           fi
