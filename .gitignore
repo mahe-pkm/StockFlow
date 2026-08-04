@@ -1,0 +1,15 @@
+# Database credentials and local environment files
+.env
+.env.*
+!.env.example
+db-config.php
+db_config.php
+config/database.php
+config/db.php
+private/
+
+# Local editor and operating-system files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

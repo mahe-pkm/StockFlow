@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Stock App</title>
+    <link rel="stylesheet" href="style.css">
+    <!-- Load Product Master List -->
+    <script src="products.js"></script>
+    <!-- HTML5-QRCode Library (Local) -->
+    <script src="html5-qrcode.min.js"></script>
+    <!-- SheetJS for Excel Export (Local Fallback if available, otherwise CSV) -->
+    <script src="xlsx.full.min.js"></script>
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#007bff">
+    <link rel="icon" type="image/svg+xml" href="icon.svg">
+</head>
+
+<body>
+
+    <div class="container">
+        <div class="header-row">
+            <h1>⚡ StockFlow</h1>
+            <button id="themeToggleBtn" class="theme-btn">🌙</button>
+        </div>
+        <p class="subtitle">Smart Inventory Management</p>
+
+        <div class="controls-row">
+            <button id="soundToggleBtn" class="secondary-btn">🔊 Sound: ON</button>
+            <button id="vibrationToggleBtn" class="secondary-btn">📳 Vibrate: ON</button>
+        </div>
+
+        <div class="scan-section">
+            <input type="text" id="scanInput" placeholder="Scan or Type Code..." autofocus autocomplete="off">
+            <button id="addBtn">Add</button>
+        </div>
+
+        <div class="camera-controls" id="cameraControls" style="display: none;">
+            <select id="cameraSelect"></select>
+            <button id="stopCameraBtn" class="danger-btn">Stop</button>
+        </div>
+
+        <button id="startCameraBtn" class="camera-btn">📷 Scan with Camera</button>
+        <div id="reader" class="scanner-container"></div>
+
+        <div class="last-scanned">
+            <h3>Last: <span id="lastScannedCode">-</span></h3>
+            <p id="lastScannedName" class="product-name">Waiting...</p>
+        </div>
+
+        <div class="stats">
+            <p>Total: <span id="totalItems">0</span></p>
+            <p>Unique: <span id="uniqueCodes">0</span></p>
+        </div>
+
+        <div class="actions">
+            <button id="exportBtn" class="primary-btn">Export Report</button>
+            <button id="clearBtn" class="danger-btn">Clear</button>
+        </div>
+
+        <div class="list-section">
+            <h2>Scanned Items</h2>
+            <table id="scanTable">
+                <thead>
+                    <tr>
+                        <th>Code</th>
+                        <th>Name</th>
+                        <th>Unit Price (₹)</th>
+                        <th>Count</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody id="scanList">
+                    <!-- Items will be added here -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div id="debugContainer"
+        style="display:none; position:fixed; bottom:70px; left:10px; right:10px; background:rgba(0,0,0,0.9); color:#0f0; z-index:1000; padding:10px; border-radius:8px; border: 1px solid #444; font-family: monospace; font-size: 12px;">
+        <div
+            style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px; border-bottom: 1px solid #444; padding-bottom:5px;">
+            <strong>Debug Log</strong>
+            <button id="closeDebugBtn"
+                style="background:#dc3545; color:white; border:none; padding:2px 10px; border-radius:4px; cursor:pointer;">Close</button>
+        </div>
+        <div id="debugLog" style="max-height:150px; overflow-y:auto;"></div>
+    </div>
+
+    <footer>
+        <p>Designed and Developed by <strong>Mahedran D - Roughclick</strong> | <span class="version">Ver 1.0.20</span>
+        </p>
+        <div class="footer-controls">
+            <button id="toggleDebugBtn" class="sm-btn">🐞 Debug</button>
+            <button id="resetAppBtn" class="clear-cache-btn">🔄 Reset App / Clear Cache</button>
+        </div>
+    </footer>
+
+    <script src="script.js"></script>
+    <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('sw.js')
+                    .then(reg => console.log('SW registered!', reg))
+                    .catch(err => console.log('SW failed', err));
+            });
+        }
+    </script>
+</body>
+
+</html>
