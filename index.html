@@ -3,11 +3,9 @@
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Stock App</title>
     <link rel="stylesheet" href="style.css">
-    <!-- Load Product Master List -->
-    <script src="products.js"></script>
     <!-- HTML5-QRCode Library (Local) -->
     <script src="html5-qrcode.min.js"></script>
     <!-- SheetJS for Excel Export (Local Fallback if available, otherwise CSV) -->
@@ -22,18 +20,33 @@
     <div class="container">
         <div class="header-row">
             <h1>⚡ StockFlow</h1>
-            <button id="themeToggleBtn" class="theme-btn">🌙</button>
+            <button id="themeToggleBtn" class="theme-btn" type="button" aria-label="Toggle dark mode">🌙</button>
         </div>
         <p class="subtitle">Smart Inventory Management</p>
 
         <div class="controls-row">
-            <button id="soundToggleBtn" class="secondary-btn">🔊 Sound: ON</button>
-            <button id="vibrationToggleBtn" class="secondary-btn">📳 Vibrate: ON</button>
+            <button id="soundToggleBtn" class="secondary-btn" type="button">🔊 Sound: ON</button>
+            <button id="vibrationToggleBtn" class="secondary-btn" type="button">📳 Vibrate: ON</button>
         </div>
 
+        <section class="branch-section" aria-labelledby="branchHeading">
+            <h2 id="branchHeading">Select Branch</h2>
+            <div class="branch-controls">
+                <label for="branchSelect" class="sr-only">Stock-taking branch</label>
+                <select id="branchSelect">
+                    <option value="">Choose a branch...</option>
+                </select>
+                <button id="refreshProductsBtn" class="secondary-btn" type="button" disabled>Refresh Products</button>
+            </div>
+            <p id="productStatus" class="product-status" role="status" aria-live="polite">
+                Select a branch to load products.
+            </p>
+        </section>
+
         <div class="scan-section">
-            <input type="text" id="scanInput" placeholder="Scan or Type Code..." autofocus autocomplete="off">
-            <button id="addBtn">Add</button>
+            <label for="scanInput" class="sr-only">Product barcode or code</label>
+            <input type="text" id="scanInput" placeholder="Scan or Type Code..." autofocus autocomplete="off" disabled>
+            <button id="addBtn" type="button" disabled>Add</button>
         </div>
 
         <div class="camera-controls" id="cameraControls" style="display: none;">
@@ -41,7 +54,7 @@
             <button id="stopCameraBtn" class="danger-btn">Stop</button>
         </div>
 
-        <button id="startCameraBtn" class="camera-btn">📷 Scan with Camera</button>
+        <button id="startCameraBtn" class="camera-btn" type="button" disabled>📷 Scan with Camera</button>
         <div id="reader" class="scanner-container"></div>
 
         <div class="last-scanned">
@@ -55,8 +68,8 @@
         </div>
 
         <div class="actions">
-            <button id="exportBtn" class="primary-btn">Export Report</button>
-            <button id="clearBtn" class="danger-btn">Clear</button>
+            <button id="exportBtn" class="primary-btn" type="button" disabled>Export Report</button>
+            <button id="clearBtn" class="danger-btn" type="button" disabled>Clear</button>
         </div>
 
         <div class="list-section">
@@ -90,7 +103,7 @@
     </div>
 
     <footer>
-        <p>Designed and Developed by <strong>Mahedran D - Roughclick</strong> | <span class="version">Ver 1.0.20</span>
+        <p>Designed and Developed by <strong>Mahedran D - Roughclick</strong> | <span class="version">Ver 2.0.0</span>
         </p>
         <div class="footer-controls">
             <button id="toggleDebugBtn" class="sm-btn">🐞 Debug</button>
