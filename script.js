@@ -1,7 +1,7 @@
 document.addEventListener('DOMContentLoaded', () => {
     'use strict';
 
-    const APP_VERSION = '2.1.0';
+    const APP_VERSION = '2.1.1';
     const KNOWN_BRANCHES = [
         { id: 'coimbatore', label: 'Coimbatore' },
         { id: 'tiruppur', label: 'Tiruppur' },

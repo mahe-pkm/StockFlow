@@ -1,9 +1,9 @@
-const CACHE_NAME = 'stockflow-v2.1.0';
+const CACHE_NAME = 'stockflow-v2.1.1';
 const STATIC_ASSETS = [
     './',
     './index.html',
-    './style.css',
-    './script.js',
+    './style.css?v=2.1.1',
+    './script.js?v=2.1.1',
     './manifest.json',
     './icon.svg',
     './html5-qrcode.min.js',
@@ -15,7 +15,7 @@ const STATIC_ASSETS = [
 self.addEventListener('install', event => {
     event.waitUntil(
         caches.open(CACHE_NAME)
-            .then(cache => cache.addAll(STATIC_ASSETS))
+            .then(cache => cache.addAll(STATIC_ASSETS.map(url => new Request(url, { cache: 'reload' }))))
             .then(() => self.skipWaiting())
     );
 });
@@ -47,8 +47,9 @@ self.addEventListener('fetch', event => {
 
     if (event.request.mode === 'navigate') {
         event.respondWith(
-            fetch(event.request)
+            fetch(event.request, { cache: 'no-cache' })
                 .then(response => {
+                    if (!response.ok) return response;
                     const copy = response.clone();
                     caches.open(CACHE_NAME).then(cache => cache.put('./index.html', copy));
                     return response;

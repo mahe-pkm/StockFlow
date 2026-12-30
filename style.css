@@ -548,12 +548,27 @@ button:active {
 #qtyGroup:focus-within {border-color:var(--primary-color)}
 #qtyGroup:disabled {opacity:.6}
 .dark-mode #qtyGroup button,.dark-mode #qtyLock[aria-pressed=false] {color:#80bdff}
-@media(max-width:650px){
-.scan-section {display:grid;grid-template-columns:minmax(114px,1fr) minmax(83px,.78fr) minmax(54px,.55fr);gap:6px}
-#scanInput {grid-column:1/-1;width:100%}
-#qtyGroup {justify-content:space-between}
-#qtyGroup button {width:32%;padding:0}
-#quantity {width:45px}
-#qtyLock {width:100%;font-size:13px;gap:3px}
-#addBtn {padding:0 6px}
+#qtyGroup button {min-width:44px}
+#qtyGroup label {position:relative;min-width:0}
+#quantity {height:46px;padding-top:12px}
+
+#qtyGroup label span {position:absolute;top:4px;left:0;right:0;font-size:11px;line-height:12px;pointer-events:none}
+@media (max-width: 650px) {
+    .scan-section {
+        display:grid;
+        grid-template-columns:minmax(142px,1.5fr) minmax(86px,1fr) minmax(56px,.7fr);
+        gap:6px;
+    }
+    #scanInput {grid-column:1/-1;width:100%}
+    #qtyGroup {display:grid;grid-template-columns:1fr 1.2fr 1fr}
+    #qtyGroup button, #quantity {width:100%;padding-inline:0}
+    #qtyLock {width:100%;font-size:13px;gap:4px}
+    #addBtn {padding:0 6px}
+}
+@media (max-width: 370px) {
+    .scan-section {grid-template-columns:minmax(0,1fr) 96px}
+    #addBtn {grid-column:1/-1}
+}
+@media (max-width: 300px) {
+    .scan-section {grid-template-columns:1fr}
 }

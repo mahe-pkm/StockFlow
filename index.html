@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Stock App</title>
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="style.css?v=2.1.1">
     <!-- HTML5-QRCode Library (Local) -->
     <script src="html5-qrcode.min.js"></script>
     <!-- SheetJS for Excel Export (Local Fallback if available, otherwise CSV) -->
@@ -49,7 +49,7 @@
             <fieldset id="qtyGroup" disabled>
                 <legend class="sr-only">Quantity</legend>
                 <button type="button" id="qtyDown" aria-label="Decrease quantity">−</button>
-                <label for="quantity">Qty<input id="quantity" inputmode="numeric" autocomplete="off" value="1"></label>
+                <label for="quantity"><span>Qty</span><input id="quantity" inputmode="numeric" autocomplete="off" value="1"></label>
                 <button type="button" id="qtyUp" aria-label="Increase quantity">+</button>
             </fieldset>
             <button type="button" id="qtyLock" aria-pressed="false" disabled>
@@ -113,7 +113,7 @@
     </div>
 
     <footer>
-        <p>Designed and Developed by <strong>Mahedran D - Roughclick</strong> | <span class="version">Ver 2.1.0</span>
+        <p>Designed and Developed by <strong>Mahedran D - Roughclick</strong> | <span class="version">Ver 2.1.1</span>
         </p>
         <div class="footer-controls">
             <button id="toggleDebugBtn" class="sm-btn">🐞 Debug</button>
@@ -121,11 +121,11 @@
         </div>
     </footer>
 
-    <script src="script.js"></script>
+    <script src="script.js?v=2.1.1"></script>
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('sw.js')
+                navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
                     .then(reg => console.log('SW registered!', reg))
                     .catch(err => console.log('SW failed', err));
             });
