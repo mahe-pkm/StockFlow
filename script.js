@@ -1,7 +1,7 @@
 document.addEventListener('DOMContentLoaded', () => {
     'use strict';
 
-    const APP_VERSION = '2.0.0';
+    const APP_VERSION = '2.1.0';
     const KNOWN_BRANCHES = [
         { id: 'coimbatore', label: 'Coimbatore' },
         { id: 'tiruppur', label: 'Tiruppur' },
@@ -19,6 +19,43 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     const scanInput = document.getElementById('scanInput');
+    const qty = document.getElementById('quantity');
+    const lock = document.getElementById('qtyLock');
+    const group = document.getElementById('qtyGroup');
+    const locked = () => lock.getAttribute('aria-pressed') === 'true';
+    function setLock(on) {
+        lock.setAttribute('aria-pressed', String(on));
+        lock.querySelector('span').textContent = on ? 'Locked' : 'Lock Qty';
+    }
+    function resetQuantity() {
+        setLock(false);
+        qty.value = '1';
+        qty.setCustomValidity('');
+        scanInput.value = '';
+    }
+    function readQuantity() {
+        const n = Number(qty.value);
+        if (/^[0-9]+$/.test(qty.value) && Number.isSafeInteger(n) && n > 0) return n;
+        qty.setCustomValidity('Enter a positive whole number.');
+        qty.reportValidity();
+        qty.select();
+        return null;
+    }
+    qty.addEventListener('input', () => qty.setCustomValidity(''));
+    qty.addEventListener('focus', () => qty.select());
+    for (const [id, step] of [['qtyDown', -1], ['qtyUp', 1]]) {
+        document.getElementById(id).addEventListener('click', () => {
+            const n = readQuantity();
+            if (!n) return;
+            qty.value = String(Math.min(Number.MAX_SAFE_INTEGER, Math.max(1, n + step)));
+            scanInput.focus();
+        });
+    }
+    lock.addEventListener('click', () => {
+        if (!locked() && !readQuantity()) return;
+        setLock(!locked());
+        scanInput.focus();
+    });
     const addBtn = document.getElementById('addBtn');
     const exportBtn = document.getElementById('exportBtn');
     const clearBtn = document.getElementById('clearBtn');
@@ -92,7 +129,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function setProductsReady(ready) {
         productsReady = ready;
         scanInput.disabled = !ready;
-        addBtn.disabled = !ready;
+        group.disabled = lock.disabled = addBtn.disabled = !ready;
         startCameraBtn.disabled = !ready || typeof Html5Qrcode === 'undefined';
         refreshProductsBtn.disabled = !selectedBranch;
 
@@ -308,6 +345,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function selectBranch(branch, userInitiated = true) {
         if (!branchIsKnown(branch)) {
+            resetQuantity();
             selectedBranch = '';
             scannedData = Object.create(null);
             productMasterList = Object.create(null);
@@ -331,6 +369,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         productRequestSequence++;
         await stopCamera();
+        resetQuantity();
         selectedBranch = branch;
         branchSelect.value = branch;
         localStorage.setItem(STORAGE.selectedBranch, branch);
@@ -426,6 +465,13 @@ document.addEventListener('DOMContentLoaded', () => {
     function handleScan(rawCode) {
         const code = String(rawCode ?? '').trim();
         if (!code || !productsReady || !selectedBranch) return;
+        const amount = readQuantity();
+        if (!amount) return;
+        if (!Number.isSafeInteger((scannedData[code]?.count || 0) + amount)) {
+            qty.setCustomValidity('Quantity exceeds the maximum count.');
+            qty.reportValidity();
+            return;
+        }
 
         const productEntry = hasOwn(productMasterList, code) ? productMasterList[code] : null;
         const container = document.querySelector('.container');
@@ -445,16 +491,17 @@ document.addEventListener('DOMContentLoaded', () => {
         playBeep();
         triggerVibration(200);
         if (hasOwn(scannedData, code)) {
-            scannedData[code].count++;
+            scannedData[code].count += amount;
             scannedData[code].price = productEntry.price;
         } else {
-            scannedData[code] = { count: 1, price: productEntry.price };
+            scannedData[code] = { count: amount, price: productEntry.price };
         }
 
         saveData();
         updateUI();
         lastScannedCodeSpan.textContent = code;
-        lastScannedNameP.textContent = productEntry.name;
+        lastScannedNameP.textContent = productEntry.name + ' · +' + amount;
+        if (!locked()) qty.value = '1';
         lastScannedNameP.style.color = '';
         container.classList.add('flash-success');
     }
@@ -684,19 +731,24 @@ document.addEventListener('DOMContentLoaded', () => {
     refreshProductsBtn.addEventListener('click', () => {
         if (selectedBranch) loadProductsForBranch(selectedBranch);
     });
-    scanInput.addEventListener('keydown', event => {
-        if (event.key !== 'Enter') return;
-        event.preventDefault();
+    function submitCode() {
+        if (!scanInput.value.trim()) return scanInput.focus();
         handleScan(scanInput.value);
-        scanInput.value = '';
-    });
-    addBtn.addEventListener('click', () => {
-        handleScan(scanInput.value);
+        if (!qty.validity.valid) return;
         scanInput.value = '';
         scanInput.focus();
-    });
+    }
+    for (const field of [scanInput, qty]) {
+        field.addEventListener('keydown', event => {
+            if (event.key !== 'Enter') return;
+            event.preventDefault();
+            submitCode();
+        });
+    }
+    addBtn.addEventListener('click', submitCode);
     clearBtn.addEventListener('click', () => {
         if (!selectedBranch || !confirm(`Clear ALL counts for ${branchLabel()}?`)) return;
+        resetQuantity();
         scannedData = Object.create(null);
         saveData();
         updateUI();

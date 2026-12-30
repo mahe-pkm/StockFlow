@@ -46,6 +46,16 @@
         <div class="scan-section">
             <label for="scanInput" class="sr-only">Product barcode or code</label>
             <input type="text" id="scanInput" placeholder="Scan or Type Code..." autofocus autocomplete="off" disabled>
+            <fieldset id="qtyGroup" disabled>
+                <legend class="sr-only">Quantity</legend>
+                <button type="button" id="qtyDown" aria-label="Decrease quantity">−</button>
+                <label for="quantity">Qty<input id="quantity" inputmode="numeric" autocomplete="off" value="1"></label>
+                <button type="button" id="qtyUp" aria-label="Increase quantity">+</button>
+            </fieldset>
+            <button type="button" id="qtyLock" aria-pressed="false" disabled>
+                <svg width="16" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0"/><path class="shackle" d="M17 7v3"/></svg>
+                <span>Lock Qty</span>
+            </button>
             <button id="addBtn" type="button" disabled>Add</button>
         </div>
 
@@ -103,7 +113,7 @@
     </div>
 
     <footer>
-        <p>Designed and Developed by <strong>Mahedran D - Roughclick</strong> | <span class="version">Ver 2.0.0</span>
+        <p>Designed and Developed by <strong>Mahedran D - Roughclick</strong> | <span class="version">Ver 2.1.0</span>
         </p>
         <div class="footer-controls">
             <button id="toggleDebugBtn" class="sm-btn">🐞 Debug</button>

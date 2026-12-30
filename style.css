@@ -536,3 +536,24 @@ button:active {
         flex-direction: row;
     }
 }
+#scanInput {min-width:0}
+#qtyGroup,#qtyLock {display:flex;align-items:center;border:2px solid var(--border-color);border-radius:7px;min-width:0;background:var(--surface-color);color:var(--text-color);overflow:hidden;padding:0;margin:0}
+#qtyGroup button,#qtyLock {cursor:pointer;color:var(--primary-color);font-weight:700;background:var(--bg-color)}
+#qtyGroup button {border:none;width:40px;font-size:21px;min-height:46px;align-self:stretch}
+#qtyGroup label {display:grid;text-align:center;font-size:11px;font-weight:bold;line-height:14px}
+#quantity {text-align:center;background:transparent;color:inherit;width:58px;font-size:17px;font-weight:bold;border:0;min-height:22px;padding:0}
+#qtyLock {justify-content:center;gap:6px;width:108px;font-size:14px}
+#qtyLock[aria-pressed=false] .shackle {display:none}
+#qtyLock[aria-pressed=true] {background:#11654f;color:white;border-color:#11654f}
+#qtyGroup:focus-within {border-color:var(--primary-color)}
+#qtyGroup:disabled {opacity:.6}
+.dark-mode #qtyGroup button,.dark-mode #qtyLock[aria-pressed=false] {color:#80bdff}
+@media(max-width:650px){
+.scan-section {display:grid;grid-template-columns:minmax(114px,1fr) minmax(83px,.78fr) minmax(54px,.55fr);gap:6px}
+#scanInput {grid-column:1/-1;width:100%}
+#qtyGroup {justify-content:space-between}
+#qtyGroup button {width:32%;padding:0}
+#quantity {width:45px}
+#qtyLock {width:100%;font-size:13px;gap:3px}
+#addBtn {padding:0 6px}
+}
